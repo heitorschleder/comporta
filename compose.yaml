@@ -1,0 +1,43 @@
+name: comporta-sample
+
+# Two instances of the same sample API share one Redis, so they share every client's budget.
+services:
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  sample-a:
+    build:
+      context: .
+      dockerfile: sample/Dockerfile
+    image: comporta-sample
+    environment:
+      INSTANCE_NAME: a
+      REDIS_URL: redis://redis:6379
+    ports:
+      # Loopback only: the sample has no authentication.
+      - "127.0.0.1:${SAMPLE_A_PORT:-8520}:8080"
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  sample-b:
+    # Same build as sample-a (served from cache), so a fresh clone never tries to pull "comporta-sample".
+    build:
+      context: .
+      dockerfile: sample/Dockerfile
+    image: comporta-sample
+    environment:
+      INSTANCE_NAME: b
+      REDIS_URL: redis://redis:6379
+    ports:
+      - "127.0.0.1:${SAMPLE_B_PORT:-8521}:8080"
+    depends_on:
+      redis:
+        condition: service_healthy
+      sample-a:
+        condition: service_started
