@@ -6,3 +6,4 @@ plugins {
 rootProject.name = "comporta"
 
 include("core")
+include("spring")
