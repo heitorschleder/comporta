@@ -1,8 +1,8 @@
 package io.github.heitorschleder.comporta;
 
+import io.lettuce.core.RedisClient;
 import io.lettuce.core.RedisException;
 import io.lettuce.core.api.StatefulRedisConnection;
-import io.lettuce.core.api.sync.RedisCommands;
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
@@ -23,14 +23,17 @@ public final class RedisRateLimiter {
     private static final Logger log = LoggerFactory.getLogger(RedisRateLimiter.class);
     private static final long WARN_EVERY_NANOS = Duration.ofSeconds(10).toNanos();
 
-    private final RedisCommands<String, String> commands;
+    private static final LuaScript TOKEN_BUCKET = new LuaScript("token-bucket.lua");
+    private static final LuaScript SLIDING_WINDOW = new LuaScript("sliding-window.lua");
+
+    private final RedisConnection redis;
     private final String keyPrefix;
     private final FailurePolicy failurePolicy;
-    private final LuaScript tokenBucket;
-    private final LuaScript slidingWindow;
     private final AtomicLong lastWarning = new AtomicLong(System.nanoTime() - WARN_EVERY_NANOS);
 
     /**
+     * Uses a connection the caller opened (and closes).
+     *
      * @param connection    a Lettuce connection; set a short command timeout on its client, since every request
      *                      waits for it
      * @param keyPrefix     prepended to every Redis key, e.g. the application name
@@ -38,11 +41,25 @@ public final class RedisRateLimiter {
      */
     public RedisRateLimiter(
             StatefulRedisConnection<String, String> connection, String keyPrefix, FailurePolicy failurePolicy) {
-        this.commands = Objects.requireNonNull(connection, "connection").sync();
+        this(new RedisConnection(Objects.requireNonNull(connection, "connection")), keyPrefix, failurePolicy);
+    }
+
+    /**
+     * Opens its connection on first use, so the application starts even while Redis is down (decisions are
+     * degraded until it is up; a failed attempt is retried after a second). Shutting the client down closes it.
+     *
+     * @param client        a Lettuce client; set short connect and command timeouts on it
+     * @param keyPrefix     prepended to every Redis key, e.g. the application name
+     * @param failurePolicy what to answer when Redis cannot be reached
+     */
+    public RedisRateLimiter(RedisClient client, String keyPrefix, FailurePolicy failurePolicy) {
+        this(new RedisConnection(Objects.requireNonNull(client, "client")), keyPrefix, failurePolicy);
+    }
+
+    private RedisRateLimiter(RedisConnection redis, String keyPrefix, FailurePolicy failurePolicy) {
+        this.redis = redis;
         this.keyPrefix = Objects.requireNonNull(keyPrefix, "keyPrefix");
         this.failurePolicy = Objects.requireNonNull(failurePolicy, "failurePolicy");
-        this.tokenBucket = new LuaScript("token-bucket.lua", commands);
-        this.slidingWindow = new LuaScript("sliding-window.lua", commands);
     }
 
     /** Takes one permit for {@code clientKey} under {@code limit}. */
@@ -68,10 +85,10 @@ public final class RedisRateLimiter {
         List<Long> result;
         try {
             result = switch (limit) {
-                case TokenBucket bucket -> tokenBucket.run(commands, key,
+                case TokenBucket bucket -> TOKEN_BUCKET.run(redis.commands(), key,
                         Long.toString(bucket.emissionIntervalMicros()), Long.toString(bucket.capacity()),
                         Integer.toString(permits));
-                case SlidingWindow window -> slidingWindow.run(commands, key,
+                case SlidingWindow window -> SLIDING_WINDOW.run(redis.commands(), key,
                         Long.toString(window.window().toNanos() / 1000), Long.toString(window.limit()),
                         Integer.toString(permits), UUID.randomUUID().toString());
             };
