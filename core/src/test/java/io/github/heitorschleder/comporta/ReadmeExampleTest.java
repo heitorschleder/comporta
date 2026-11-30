@@ -4,8 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import io.lettuce.core.ClientOptions;
 import io.lettuce.core.RedisClient;
+import io.lettuce.core.SocketOptions;
 import io.lettuce.core.TimeoutOptions;
-import io.lettuce.core.api.StatefulRedisConnection;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
 
@@ -24,11 +24,12 @@ class ReadmeExampleTest {
         client.setOptions(ClientOptions.builder()
                 // Fail fast while Redis is down instead of queueing commands until it is back.
                 .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
-                // Every request waits for the limiter: keep this short (Lettuce's default is 60 s).
+                // Every request waits for the limiter: keep these short (Lettuce's defaults are 10 s and 60 s).
+                .socketOptions(SocketOptions.builder().connectTimeout(Duration.ofMillis(200)).build())
                 .timeoutOptions(TimeoutOptions.enabled(Duration.ofMillis(200)))
                 .build());
-        StatefulRedisConnection<String, String> connection = client.connect();
-        RedisRateLimiter limiter = new RedisRateLimiter(connection, "orders-api", FailurePolicy.ALLOW);
+        // Connects on first use, so the service starts even while Redis is down.
+        RedisRateLimiter limiter = new RedisRateLimiter(client, "orders-api", FailurePolicy.ALLOW);
 
         TokenBucket perApiKey = TokenBucket.of("create-order", 20, 10, Duration.ofSeconds(1));
         Decision decision = limiter.tryAcquire(perApiKey, apiKey);
@@ -39,7 +40,6 @@ class ReadmeExampleTest {
 
         assertThat(rejected).isFalse();
         assertThat(decision.remaining()).isEqualTo(19);
-        connection.close();
         client.shutdown();
     }
 }

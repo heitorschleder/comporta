@@ -7,3 +7,4 @@ rootProject.name = "comporta"
 
 include("core")
 include("spring")
+include("sample")

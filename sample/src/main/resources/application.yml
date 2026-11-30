@@ -1,0 +1,24 @@
+sample:
+  instance-name: ${INSTANCE_NAME:local}
+
+spring:
+  mvc:
+    problemdetails:
+      enabled: true
+
+comporta:
+  redis:
+    url: ${REDIS_URL:redis://localhost:6379}
+    timeout: 200ms
+  key-prefix: sample
+  failure-policy: allow
+  rules:
+    # 10 searches at once per API key (or per IP without one), then 10 more per minute.
+    - name: search
+      path: /api/search
+      methods: [GET]
+      client-key-header: X-Api-Key
+      token-bucket:
+        capacity: 10
+        refill-tokens: 10
+        refill-period: 1m

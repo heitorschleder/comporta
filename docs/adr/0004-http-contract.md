@@ -1,0 +1,34 @@
+# 0004 — HTTP contract: RateLimit-* headers, hashed client keys, no X-Forwarded-For
+
+- Status: accepted
+- Date: 2026-11-29
+
+## Context and problem
+
+The starter's filter decides what clients see and what ends up in Redis.
+
+## Decision
+
+- **Headers.** `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset` (seconds until the full budget is back)
+  on every matched response, from the IETF `RateLimit` header draft's earlier, widely implemented form. Refusals
+  add `Retry-After` in seconds (rounded up, at least 1), which every HTTP client understands. The draft's later
+  single structured `RateLimit` header is not used yet, because few clients parse it.
+- **Body.** Refusals are `application/problem+json` (RFC 9457) with `title`, `status` and a `detail` that names the
+  rule and the wait.
+- **Client key.** The client is either a configured header (typically an API key) or the IP address. Header values
+  are stored as a SHA-256 hash (`h:<hex>`), because Redis keys show up in `MONITOR`, `KEYS`, slow logs and
+  backups, and an API key there is a leaked credential. IPs are stored as-is (`ip:<addr>`) so operators can read
+  them. A request missing the header falls back to its IP, so anonymous traffic is still limited.
+- **IP source.** `request.getRemoteAddr()` only. Parsing `X-Forwarded-For` in the filter would let any client pick
+  its own budget by sending a different value each time. Behind a trusted proxy, Spring Boot's
+  `server.forward-headers-strategy` sets the remote address correctly.
+- **Rule matching.** Spring `PathPattern` against the path within the application (context path removed),
+  optional method list, and the first matching rule wins. A request consumes from one rule only, so no tokens are
+  taken by an earlier rule for a request a later rule refuses.
+
+## Consequences
+
+- Rule order matters: put specific paths before general ones.
+- The filter runs at `HIGHEST_PRECEDENCE + 10`, before authentication, so refused requests cost no auth work. This
+  is also why it cannot key on an authenticated user. For that, call `RedisRateLimiter` from code after
+  authentication, as the sample does for phone numbers.
