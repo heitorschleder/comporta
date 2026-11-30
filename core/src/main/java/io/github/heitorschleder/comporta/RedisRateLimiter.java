@@ -1,11 +1,15 @@
 package io.github.heitorschleder.comporta;
 
+import io.lettuce.core.RedisException;
 import io.lettuce.core.api.StatefulRedisConnection;
 import io.lettuce.core.api.sync.RedisCommands;
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Rate limits shared by every instance that talks to the same Redis.
@@ -16,11 +20,15 @@ import java.util.UUID;
  */
 public final class RedisRateLimiter {
 
+    private static final Logger log = LoggerFactory.getLogger(RedisRateLimiter.class);
+    private static final long WARN_EVERY_NANOS = Duration.ofSeconds(10).toNanos();
+
     private final RedisCommands<String, String> commands;
     private final String keyPrefix;
     private final FailurePolicy failurePolicy;
     private final LuaScript tokenBucket;
     private final LuaScript slidingWindow;
+    private final AtomicLong lastWarning = new AtomicLong(System.nanoTime() - WARN_EVERY_NANOS);
 
     /**
      * @param connection    a Lettuce connection; set a short command timeout on its client, since every request
@@ -57,16 +65,42 @@ public final class RedisRateLimiter {
                             + permits);
         }
         String key = key(limit, clientKey);
-        List<Long> result = switch (limit) {
-            case TokenBucket bucket -> tokenBucket.run(commands, key,
-                    Long.toString(bucket.emissionIntervalMicros()), Long.toString(bucket.capacity()),
-                    Integer.toString(permits));
-            case SlidingWindow window -> slidingWindow.run(commands, key,
-                    Long.toString(window.window().toNanos() / 1000), Long.toString(window.limit()),
-                    Integer.toString(permits), UUID.randomUUID().toString());
-        };
+        List<Long> result;
+        try {
+            result = switch (limit) {
+                case TokenBucket bucket -> tokenBucket.run(commands, key,
+                        Long.toString(bucket.emissionIntervalMicros()), Long.toString(bucket.capacity()),
+                        Integer.toString(permits));
+                case SlidingWindow window -> slidingWindow.run(commands, key,
+                        Long.toString(window.window().toNanos() / 1000), Long.toString(window.limit()),
+                        Integer.toString(permits), UUID.randomUUID().toString());
+            };
+        } catch (RedisException e) {
+            return degraded(limit, e);
+        }
         return new Decision(result.get(0) == 1, limit.capacity(), result.get(1),
                 micros(result.get(2)), micros(result.get(3)), false);
+    }
+
+    /**
+     * Redis timed out, is unreachable, or refused the command: the failure policy decides. A denial asks the
+     * client to retry in one second, since there is no budget to compute a real wait from.
+     */
+    private Decision degraded(Limit limit, RedisException cause) {
+        warnAtMostEvery10Seconds(limit, cause);
+        boolean allow = failurePolicy == FailurePolicy.ALLOW;
+        return new Decision(allow, limit.capacity(), allow ? limit.capacity() : 0,
+                allow ? Duration.ZERO : Duration.ofSeconds(1), Duration.ZERO, true);
+    }
+
+    /** During an outage every request fails the same way; one line every 10 s is enough. */
+    private void warnAtMostEvery10Seconds(Limit limit, RedisException cause) {
+        long now = System.nanoTime();
+        long last = lastWarning.get();
+        if (now - last >= WARN_EVERY_NANOS && lastWarning.compareAndSet(last, now)) {
+            log.warn("Rate limiter could not reach Redis (limit '{}'); applying failure policy {}: {}",
+                    limit.name(), failurePolicy, cause.toString());
+        }
     }
 
     /** The hash tag ({@code {…}}) keeps each client's key in one slot, so the scripts also work on Redis Cluster. */
