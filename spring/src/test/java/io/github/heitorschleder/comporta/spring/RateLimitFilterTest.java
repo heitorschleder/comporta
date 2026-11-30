@@ -2,6 +2,7 @@ package io.github.heitorschleder.comporta.spring;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -94,6 +95,19 @@ class RateLimitFilterTest {
         mvc.perform(post("/api/orders")).andExpect(status().isOk()).andExpect(header().string("RateLimit-Limit", "2"));
         mvc.perform(get("/api/orders")).andExpect(header().doesNotExist("RateLimit-Limit"));
         mvc.perform(post("/api/search/products")).andExpect(header().doesNotExist("RateLimit-Limit"));
+    }
+
+    @Test
+    void headSharesTheBudgetOfAGetRule() throws Exception {
+        // Spring MVC answers HEAD with the @GetMapping handler, so the work is the same and must be limited.
+        mvc.perform(head("/api/search/products").header("X-Api-Key", "a"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("RateLimit-Remaining", "2"));
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(get("/api/search/products").header("X-Api-Key", "a")).andExpect(status().isOk());
+        }
+        mvc.perform(head("/api/search/products").header("X-Api-Key", "a")).andExpect(status().isTooManyRequests());
+        mvc.perform(head("/api/orders")).andExpect(header().doesNotExist("RateLimit-Limit"));
     }
 
     @Test

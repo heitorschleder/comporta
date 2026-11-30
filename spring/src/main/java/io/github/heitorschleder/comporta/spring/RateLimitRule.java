@@ -53,6 +53,10 @@ record RateLimitRule(Limit limit, PathPattern path, Set<String> methods, String 
                 }
                 Set<String> methods = new HashSet<>();
                 rule.methods().forEach(method -> methods.add(method.trim().toUpperCase(Locale.ROOT)));
+                if (methods.contains("GET")) {
+                    // Spring MVC serves HEAD with the GET handler, so HEAD does the same work and shares the budget.
+                    methods.add("HEAD");
+                }
                 String header = rule.clientKeyHeader() == null || rule.clientKeyHeader().isBlank()
                         ? null : rule.clientKeyHeader().trim();
                 compiled.add(new RateLimitRule(limit, PathPatternParser.defaultInstance.parse(rule.path()),

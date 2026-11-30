@@ -46,7 +46,8 @@ class VerificationCodeController {
 
     @PostMapping("/api/verification-codes")
     ResponseEntity<?> issue(@Valid @RequestBody CodeRequest request) {
-        // Phone numbers are personal data: only a hash goes to Redis.
+        // Keeps raw phone numbers out of Redis keys and dumps. This is not anonymisation: the number space is small
+        // enough to brute-force an unsalted SHA-256. A production service would use an HMAC with a secret key.
         Decision decision = limiter.tryAcquire(PER_PHONE, sha256(request.phone().replace("+", "")));
         if (!decision.allowed()) {
             return refused(decision);

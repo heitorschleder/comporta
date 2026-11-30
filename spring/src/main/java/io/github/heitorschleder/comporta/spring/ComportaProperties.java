@@ -39,7 +39,8 @@ public record ComportaProperties(
      *
      * @param name            the limit's name: Redis keys, headers, metrics
      * @param path            a Spring {@code PathPattern}, e.g. {@code /api/search/**}
-     * @param methods         HTTP methods the rule applies to; empty means all
+     * @param methods         HTTP methods the rule applies to; empty means all. {@code GET} also covers
+     *                        {@code HEAD}, which Spring MVC serves with the same handler
      * @param clientKeyHeader a header that identifies the client (e.g. {@code X-Api-Key}); without it, or when a
      *                        request lacks it, the client is its IP address
      * @param tokenBucket     set this or {@code slidingWindow}

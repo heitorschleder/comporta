@@ -84,7 +84,7 @@ comporta:
   rules:                          # checked in order, first match wins
     - name: search
       path: /api/search/**        # Spring PathPattern
-      methods: [GET]              # empty = all methods
+      methods: [GET]              # empty = all methods; GET also covers HEAD
       client-key-header: X-Api-Key  # absent, or missing on a request → client IP
       token-bucket: { capacity: 10, refill-tokens: 10, refill-period: 1m }
     - name: sign-in
@@ -92,6 +92,9 @@ comporta:
       methods: [POST]
       sliding-window: { limit: 5, window: 15m }
 ```
+
+`HEAD` requests count against a rule that lists `GET`. Spring MVC answers `HEAD` with the `GET` handler, so the
+server does the same work; without this, a client could call a GET-only route as `HEAD` without limit.
 
 A rule with both algorithms or neither, a missing path, a bad number or a duplicate name stops startup with a
 message that names `comporta.rules[i]`. Without rules the starter still provides the `RedisRateLimiter` bean for

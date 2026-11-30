@@ -23,11 +23,15 @@ The starter's filter decides what clients see and what ends up in Redis.
   new budget each time, the same flaw as trusting `X-Forwarded-For`. Use a header only when a gateway in front has
   already rejected unknown values (the README says so); validating keys inside the starter would mean knowing the
   application's credential store, which a limiter should not.
+  The hash is unsalted, which is fine for high-entropy API keys but does not hide low-entropy values such as phone
+  numbers from someone who can read Redis: they can enumerate the space. Applications that key on such values
+  should pass an HMAC of them to the core library instead.
 - **IP source.** `request.getRemoteAddr()` only. Parsing `X-Forwarded-For` in the filter would let any client pick
   its own budget by sending a different value each time. Behind a trusted proxy, Spring Boot's
   `server.forward-headers-strategy` sets the remote address correctly.
 - **Rule matching.** Spring `PathPattern` against the path within the application (context path removed),
-  optional method list, and the first matching rule wins. A request consumes from one rule only, so no tokens are
+  optional method list (`GET` also covers `HEAD`, which Spring MVC serves with the GET handler), and the first
+  matching rule wins. A request consumes from one rule only, so no tokens are
   taken by an earlier rule for a request a later rule refuses.
 
 ## Consequences
