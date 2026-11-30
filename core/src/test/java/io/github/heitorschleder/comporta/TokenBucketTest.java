@@ -6,11 +6,7 @@ import static org.awaitility.Awaitility.await;
 
 import io.lettuce.core.api.StatefulRedisConnection;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Callable;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -94,28 +90,7 @@ class TokenBucketTest {
     @Test
     void parallelInstancesNeverExceedCapacity() throws Exception {
         TokenBucket limit = TokenBucket.of("api", 50, 1, Duration.ofHours(1));
-        List<StatefulRedisConnection<String, String>> instances = new ArrayList<>();
-        List<RedisRateLimiter> limiters = new ArrayList<>();
-        for (int i = 0; i < 4; i++) {
-            instances.add(RedisTestSupport.connect());
-            limiters.add(new RedisRateLimiter(instances.get(i), "test", FailurePolicy.ALLOW));
-        }
-        try (var pool = Executors.newFixedThreadPool(32)) {
-            List<Callable<Boolean>> tasks = new ArrayList<>();
-            for (int i = 0; i < 200; i++) {
-                RedisRateLimiter instance = limiters.get(i % limiters.size());
-                tasks.add(() -> instance.tryAcquire(limit, "shared").allowed());
-            }
-            long allowed = 0;
-            for (Future<Boolean> result : pool.invokeAll(tasks)) {
-                if (result.get()) {
-                    allowed++;
-                }
-            }
-            assertThat(allowed).isEqualTo(50);
-        } finally {
-            instances.forEach(StatefulRedisConnection::close);
-        }
+        assertThat(RedisTestSupport.allowedAcrossInstances(4, 200, l -> l.tryAcquire(limit, "shared"))).isEqualTo(50);
     }
 
     @Test

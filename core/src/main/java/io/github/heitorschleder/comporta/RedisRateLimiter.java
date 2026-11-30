@@ -5,6 +5,7 @@ import io.lettuce.core.api.sync.RedisCommands;
 import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * Rate limits shared by every instance that talks to the same Redis.
@@ -19,6 +20,7 @@ public final class RedisRateLimiter {
     private final String keyPrefix;
     private final FailurePolicy failurePolicy;
     private final LuaScript tokenBucket;
+    private final LuaScript slidingWindow;
 
     /**
      * @param connection    a Lettuce connection; set a short command timeout on its client, since every request
@@ -32,6 +34,7 @@ public final class RedisRateLimiter {
         this.keyPrefix = Objects.requireNonNull(keyPrefix, "keyPrefix");
         this.failurePolicy = Objects.requireNonNull(failurePolicy, "failurePolicy");
         this.tokenBucket = new LuaScript("token-bucket.lua", commands);
+        this.slidingWindow = new LuaScript("sliding-window.lua", commands);
     }
 
     /** Takes one permit for {@code clientKey} under {@code limit}. */
@@ -58,7 +61,9 @@ public final class RedisRateLimiter {
             case TokenBucket bucket -> tokenBucket.run(commands, key,
                     Long.toString(bucket.emissionIntervalMicros()), Long.toString(bucket.capacity()),
                     Integer.toString(permits));
-            case SlidingWindow window -> throw new UnsupportedOperationException("sliding window");
+            case SlidingWindow window -> slidingWindow.run(commands, key,
+                    Long.toString(window.window().toNanos() / 1000), Long.toString(window.limit()),
+                    Integer.toString(permits), UUID.randomUUID().toString());
         };
         return new Decision(result.get(0) == 1, limit.capacity(), result.get(1),
                 micros(result.get(2)), micros(result.get(3)), false);
