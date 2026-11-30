@@ -13,8 +13,7 @@ local window = tonumber(ARGV[1])
 local limit = tonumber(ARGV[2])
 local permits = tonumber(ARGV[3])
 
--- Numbers passed to redis.call are formatted with 14 significant digits, which would round microsecond
--- timestamps; format them as integers explicitly.
+-- Timestamps are passed as integer strings, so no float formatting is involved.
 redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', string.format('%d', now - window))
 local count = redis.call('ZCARD', KEYS[1])
 
@@ -23,7 +22,8 @@ if count + permits > limit then
     local index = count + permits - limit - 1
     local needed = redis.call('ZRANGE', KEYS[1], index, index, 'WITHSCORES')
     local newest = redis.call('ZRANGE', KEYS[1], -1, -1, 'WITHSCORES')
-    return {0, limit - count, tonumber(needed[2]) + window - now, tonumber(newest[2]) + window - now}
+    -- max(0, …): after the limit was lowered, the log can hold more entries than the new limit.
+    return {0, math.max(0, limit - count), tonumber(needed[2]) + window - now, tonumber(newest[2]) + window - now}
 end
 
 for i = 1, permits do

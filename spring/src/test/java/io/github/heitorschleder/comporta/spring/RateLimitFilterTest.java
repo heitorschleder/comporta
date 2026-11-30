@@ -114,7 +114,7 @@ class RateLimitFilterTest {
         }
         mvc.perform(get("/api/search/products").with(r -> remote(r, "10.0.0.1"))).andExpect(status().isTooManyRequests());
         mvc.perform(get("/api/search/products").with(r -> remote(r, "10.0.0.2"))).andExpect(status().isOk());
-        assertThat(RedisContainer.keys()).contains("comporta:{search:ip:10.0.0.1}");
+        assertThat(RedisContainer.keys()).contains("comporta:{tb:search:ip:10.0.0.1}");
     }
 
     @Test
@@ -122,7 +122,7 @@ class RateLimitFilterTest {
         mvc.perform(get("/api/search/products").header("X-Api-Key", "sk_live_secret")).andExpect(status().isOk());
         assertThat(RedisContainer.keys()).hasSize(1).allSatisfy(key -> {
             assertThat(key).doesNotContain("sk_live_secret");
-            assertThat(key).matches("comporta:\\{search:h:[0-9a-f]{64}}");
+            assertThat(key).matches("comporta:\\{tb:search:h:[0-9a-f]{64}}");
         });
     }
 

@@ -83,7 +83,7 @@ class TokenBucketTest {
     void keyExpiresWhenBucketWouldBeFull() {
         limiter.tryAcquire(TokenBucket.of("api", 10, 10, Duration.ofSeconds(1)), "k");
         List<String> keys = connection.sync().keys("*");
-        assertThat(keys).containsExactly("test:{api:k}");
+        assertThat(keys).containsExactly("test:{tb:api:k}");
         assertThat(connection.sync().pttl(keys.get(0))).isBetween(1L, 1000L);
     }
 

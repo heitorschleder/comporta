@@ -1,6 +1,7 @@
 package io.github.heitorschleder.comporta;
 
 import io.lettuce.core.RedisClient;
+import io.lettuce.core.RedisCommandExecutionException;
 import io.lettuce.core.RedisException;
 import io.lettuce.core.api.StatefulRedisConnection;
 import java.time.Duration;
@@ -115,14 +116,24 @@ public final class RedisRateLimiter {
         long now = System.nanoTime();
         long last = lastWarning.get();
         if (now - last >= WARN_EVERY_NANOS && lastWarning.compareAndSet(last, now)) {
-            log.warn("Rate limiter could not reach Redis (limit '{}'); applying failure policy {}: {}",
-                    limit.name(), failurePolicy, cause.toString());
+            String problem = cause instanceof RedisCommandExecutionException
+                    ? "Redis rejected the rate limit script" : "Rate limiter could not reach Redis";
+            log.warn("{} (limit '{}'); applying failure policy {}: {}",
+                    problem, limit.name(), failurePolicy, cause.toString());
         }
     }
 
-    /** The hash tag ({@code {…}}) keeps each client's key in one slot, so the scripts also work on Redis Cluster. */
+    /**
+     * {@code prefix:{tb|sw:name:client}}. The algorithm is part of the key, so switching a limit between token bucket
+     * and sliding window under the same name never meets a key of the other type. The braces are a hash tag: every
+     * key a script touches is in one slot.
+     */
     private String key(Limit limit, String clientKey) {
-        return keyPrefix + ":{" + limit.name() + ":" + clientKey + "}";
+        String algorithm = switch (limit) {
+            case TokenBucket bucket -> "tb";
+            case SlidingWindow window -> "sw";
+        };
+        return keyPrefix + ":{" + algorithm + ":" + limit.name() + ":" + clientKey + "}";
     }
 
     private static Duration micros(long value) {

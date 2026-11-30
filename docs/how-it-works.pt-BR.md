@@ -47,9 +47,12 @@ Exemplo com `C = 3`, `T = 6 s`, tudo no instante 0:
 Detalhes que caem em entrevista:
 - **Um número por cliente**, inteiro, em microssegundos. A chave expira quando o balde encheria de novo, porque
   não ter chave é igual a balde cheio.
-- **Lua usa double.** Inteiro é exato até 2^53, e microssegundos desde 1970 (~1,8·10^15) cabem. Mas o
-  `redis.call` formata números com 14 dígitos significativos, então o script usa `string.format('%d', …)` antes
-  de gravar.
+- **Lua usa double.** Inteiro é exato até 2^53, e microssegundos desde 1970 (~1,8·10^15) cabem. O Redis 7
+  converte números do `redis.call` com 17 dígitos (exato); mesmo assim o script grava com `string.format('%d', …)`
+  para guardar um inteiro limpo. O `tostring` do Lua usaria 14 dígitos e daria `1.8e+15`.
+- **Mudou a configuração?** Se o balde diminuiu ou a recarga ficou mais rápida, um TAT antigo pode estar mais
+  longe do que a nova regra permite. O script limita o TAT a `agora + C·T` (balde vazio na regra nova) e grava
+  na hora. Sem isso, relaxar um limite no meio de um incidente deixaria clientes bloqueados por horas.
 - `remaining = floor((agora + C·T − TAT) / T)`.
 
 ## Janela deslizante (`sliding-window.lua`)
@@ -85,7 +88,10 @@ Pedidos negados não entram no log. Quem insiste não empurra a própria espera 
 
 - A primeira regra que casa (path no formato `PathPattern` do Spring, mais o método) decide.
 - Chave do cliente: um header configurado (ex.: `X-Api-Key`), guardado como **SHA-256**, porque chave de API em
-  nome de chave do Redis é credencial vazada em `MONITOR`/backup. Sem o header, vale o IP.
+  nome de chave do Redis é credencial vazada em `MONITOR`/backup. Sem o header, vale o IP. Cuidado: o filtro roda
+  antes da autenticação, então um cliente que inventa um valor novo a cada pedido ganha orçamento novo. Use
+  header só quando ele já foi validado antes (gateway); senão, limite por IP ou chame o limiter depois da
+  autenticação.
 - O IP é `getRemoteAddr()`. O filtro **não lê `X-Forwarded-For`**: qualquer cliente manda um valor diferente a
   cada pedido e ganha orçamento novo. Atrás de proxy, use `server.forward-headers-strategy`.
 - Headers: `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`. Na recusa, `Retry-After` e corpo
@@ -95,8 +101,9 @@ Pedidos negados não entram no log. Quem insiste não empurra a própria espera 
 
 - *Por que não um lock distribuído?* Uma ida e volta a mais, e um lock para expirar e depurar. O script já é
   atômico.
-- *E no Redis Cluster?* A chave é `prefixo:{limite:cliente}`. As chaves estão entre chaves `{}` (hash tag), então
-  tudo que um script toca está no mesmo slot.
+- *E no Redis Cluster?* A chave é `prefixo:{tb|sw:limite:cliente}`, com hash tag `{}`: tudo que um script toca
+  fica no mesmo slot. Isso prepara para Cluster, mas hoje o limiter só aceita `RedisClient` comum; faltaria um
+  construtor com `RedisClusterClient`.
 - *E se o cliente mandar 5 permissões num pedido só?* `tryAcquire(limit, key, 5)` leva as 5 ou nenhuma. Pedir mais
   que a capacidade é erro de programação (`IllegalArgumentException`), porque nunca seria atendido.
 - *Como você testou a concorrência?* Quatro conexões (quatro "instâncias") com 32 threads e 200 pedidos numa

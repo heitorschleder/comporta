@@ -18,7 +18,11 @@ The starter's filter decides what clients see and what ends up in Redis.
 - **Client key.** The client is either a configured header (typically an API key) or the IP address. Header values
   are stored as a SHA-256 hash (`h:<hex>`), because Redis keys show up in `MONITOR`, `KEYS`, slow logs and
   backups, and an API key there is a leaked credential. IPs are stored as-is (`ip:<addr>`) so operators can read
-  them. A request missing the header falls back to its IP, so anonymous traffic is still limited.
+  them. A request missing the header falls back to its IP, so anonymous traffic is still limited. The header is
+  trusted as sent: the filter runs before authentication, so a client inventing a new value per request gets a
+  new budget each time, the same flaw as trusting `X-Forwarded-For`. Use a header only when a gateway in front has
+  already rejected unknown values (the README says so); validating keys inside the starter would mean knowing the
+  application's credential store, which a limiter should not.
 - **IP source.** `request.getRemoteAddr()` only. Parsing `X-Forwarded-For` in the filter would let any client pick
   its own budget by sending a different value each time. Behind a trusted proxy, Spring Boot's
   `server.forward-headers-strategy` sets the remote address correctly.
@@ -31,4 +35,4 @@ The starter's filter decides what clients see and what ends up in Redis.
 - Rule order matters: put specific paths before general ones.
 - The filter runs at `HIGHEST_PRECEDENCE + 10`, before authentication, so refused requests cost no auth work. This
   is also why it cannot key on an authenticated user. For that, call `RedisRateLimiter` from code after
-  authentication, as the sample does for phone numbers.
+  authentication. The sample's verification-code endpoint shows the programmatic call, keyed on a body field.

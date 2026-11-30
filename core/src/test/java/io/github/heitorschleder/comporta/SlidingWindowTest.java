@@ -89,7 +89,7 @@ class SlidingWindowTest {
     @Test
     void keyExpiresAfterWindow() {
         limiter.tryAcquire(SlidingWindow.of("otp", 3, Duration.ofSeconds(1)), "phone");
-        assertThat(connection.sync().keys("*")).containsExactly("test:{otp:phone}");
-        assertThat(connection.sync().pttl("test:{otp:phone}")).isBetween(1L, 1000L);
+        assertThat(connection.sync().keys("*")).containsExactly("test:{sw:otp:phone}");
+        assertThat(connection.sync().pttl("test:{sw:otp:phone}")).isBetween(1L, 1000L);
     }
 }

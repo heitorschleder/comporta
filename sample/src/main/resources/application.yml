@@ -13,7 +13,8 @@ comporta:
   key-prefix: sample
   failure-policy: allow
   rules:
-    # 10 searches at once per API key (or per IP without one), then 10 more per minute.
+    # 10 searches at once per X-Api-Key value (or per IP without one), then 10 more per minute.
+    # The sample does not validate keys; a real service checks them in front of the limiter (README).
     - name: search
       path: /api/search
       methods: [GET]

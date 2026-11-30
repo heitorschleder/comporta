@@ -1,10 +1,8 @@
 package io.github.heitorschleder.comporta.spring;
 
+import io.github.heitorschleder.comporta.FailFastRedisClient;
 import io.github.heitorschleder.comporta.RedisRateLimiter;
-import io.lettuce.core.ClientOptions;
 import io.lettuce.core.RedisClient;
-import io.lettuce.core.SocketOptions;
-import io.lettuce.core.TimeoutOptions;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -35,14 +33,7 @@ public class ComportaAutoConfiguration {
     @Bean(destroyMethod = "shutdown")
     @ConditionalOnMissingBean(name = "comportaRedisClient")
     RedisClient comportaRedisClient(ComportaProperties properties) {
-        RedisClient client = RedisClient.create(properties.redis().url());
-        client.setOptions(ClientOptions.builder()
-                // While Redis is down, fail at once instead of queueing commands until it reconnects.
-                .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
-                .socketOptions(SocketOptions.builder().connectTimeout(properties.redis().timeout()).build())
-                .timeoutOptions(TimeoutOptions.enabled(properties.redis().timeout()))
-                .build());
-        return client;
+        return FailFastRedisClient.create(properties.redis().url(), properties.redis().timeout());
     }
 
     @Bean

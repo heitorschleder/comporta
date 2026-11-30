@@ -2,10 +2,7 @@ package io.github.heitorschleder.comporta;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import io.lettuce.core.ClientOptions;
 import io.lettuce.core.RedisClient;
-import io.lettuce.core.SocketOptions;
-import io.lettuce.core.TimeoutOptions;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
 
@@ -20,14 +17,9 @@ class ReadmeExampleTest {
         boolean rejected = false;
 
         // --- README: standalone ---
-        RedisClient client = RedisClient.create(redisUrl);
-        client.setOptions(ClientOptions.builder()
-                // Fail fast while Redis is down instead of queueing commands until it is back.
-                .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
-                // Every request waits for the limiter: keep these short (Lettuce's defaults are 10 s and 60 s).
-                .socketOptions(SocketOptions.builder().connectTimeout(Duration.ofMillis(200)).build())
-                .timeoutOptions(TimeoutOptions.enabled(Duration.ofMillis(200)))
-                .build());
+        // Every request waits for the limiter: one 200 ms bound on connect, handshake and commands, and no
+        // queueing while Redis is down.
+        RedisClient client = FailFastRedisClient.create(redisUrl, Duration.ofMillis(200));
         // Connects on first use, so the service starts even while Redis is down.
         RedisRateLimiter limiter = new RedisRateLimiter(client, "orders-api", FailurePolicy.ALLOW);
 

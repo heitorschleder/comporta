@@ -29,15 +29,21 @@ A script per algorithm (`token-bucket.lua`, `sliding-window.lua`) that reads `TI
 `EVAL`, which caches the script again. Since Redis 5, scripts replicate their effects rather than the script, so
 calling `TIME` before a write is allowed.
 
-Keys are `prefix:{limit:client}`. The braces are a Cluster hash tag, so every key a decision touches is in one
-slot.
+Keys are `prefix:{tb|sw:limit:client}`. The algorithm is part of the key, so switching a limit between token
+bucket and sliding window under the same name never meets a key of the other type (`WRONGTYPE`). The braces are a
+hash tag, so every key a decision touches is in one slot. That is a precondition for Redis Cluster, but the limiter
+only takes a standalone `RedisClient` or connection today; Cluster support would need a `RedisClusterClient`
+constructor.
 
 ## Consequences
 
 - Correct under any number of instances: tested with four connections × 32 threads on one key, where exactly
   `capacity` requests are allowed.
-- Lua numbers are doubles, which is exact for integers up to 2^53. Microsecond timestamps (~1.8 × 10^15) fit, but
-  `redis.call` formats numbers with 14 significant digits, so timestamps are passed through
-  `string.format('%d', …)` before they reach Redis.
+- Lua numbers are doubles, which is exact for integers up to 2^53. Microsecond timestamps (~1.8 × 10^15) fit.
+  Redis 7 converts numbers passed to `redis.call` with 17 significant digits, which is exact; the scripts still
+  pass timestamps through `string.format('%d', …)` so the stored value is a plain integer string (Lua's own
+  `tostring` would give 14 digits and `1.8e+15`).
+- After a limit's settings change (rolling deploy, or relaxing a limit during an incident), the GCRA state is
+  clamped to at most one full bucket under the new settings, and `remaining` is never negative.
 - The limiter now depends on Redis's clock. A Redis failover to a replica with a different clock could shift budgets
   by the clock difference, once.

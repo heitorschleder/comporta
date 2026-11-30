@@ -52,14 +52,9 @@ dependencies {
 ## Standalone (plain Java)
 
 ```java
-RedisClient client = RedisClient.create(redisUrl);
-client.setOptions(ClientOptions.builder()
-        // Fail fast while Redis is down instead of queueing commands until it is back.
-        .disconnectedBehavior(ClientOptions.DisconnectedBehavior.REJECT_COMMANDS)
-        // Every request waits for the limiter: keep these short (Lettuce's defaults are 10 s and 60 s).
-        .socketOptions(SocketOptions.builder().connectTimeout(Duration.ofMillis(200)).build())
-        .timeoutOptions(TimeoutOptions.enabled(Duration.ofMillis(200)))
-        .build());
+// Every request waits for the limiter: one 200 ms bound on connect, handshake and commands, and no
+// queueing while Redis is down.
+RedisClient client = FailFastRedisClient.create(redisUrl, Duration.ofMillis(200));
 // Connects on first use, so the service starts even while Redis is down.
 RedisRateLimiter limiter = new RedisRateLimiter(client, "orders-api", FailurePolicy.ALLOW);
 
@@ -103,6 +98,11 @@ message that names `comporta.rules[i]`. Without rules the starter still provides
 programmatic limits, e.g. keyed by a field of the request body (see `VerificationCodeController` in the sample).
 `comporta.enabled=false` turns everything off.
 
+**`client-key-header` trusts the header.** The filter runs before authentication, so a client that sends a new
+made-up value on every request gets a new budget every time. Key on a header only when something in front of the
+service (a gateway) has already rejected unknown values; otherwise leave it out and limit by IP, or call
+`RedisRateLimiter` from code once the caller is authenticated.
+
 What clients see on a matched route:
 
 | Situation | Status | Headers |
@@ -126,7 +126,9 @@ docker compose up --build
 ```
 
 This starts Redis and two instances of the sample API, `a` on `127.0.0.1:8520` and `b` on `127.0.0.1:8521`.
-The search rule allows 10 requests per API key, then 10 per minute, and the two instances share that budget:
+The search rule allows 10 requests per `X-Api-Key` value, then 10 per minute, and the two instances share that
+budget. The sample does not check API keys, so a client could rotate the value; a real service would validate it
+in front of the limiter (see above).
 
 ```bash
 for i in $(seq 1 6); do
@@ -157,8 +159,9 @@ Requires Docker: Redis runs in Testcontainers. Among them:
 
 ## Limits
 
-- Redis only (standalone, or Cluster: each client key carries a hash tag, so a script touches a single slot). No
-  local fallback limiter: while Redis is down, the failure policy decides alone.
+- Standalone Redis (or a primary behind a single URI). Keys carry a hash tag, so a script touches one slot, but
+  there is no `RedisClusterClient` constructor yet, so Redis Cluster is not supported. No local fallback limiter:
+  while Redis is down, the failure policy decides alone.
 - First matching rule wins; one request is checked against one rule.
 - A sliding window keeps one entry per granted permit, so it is meant for small limits, not 10 000 per minute.
 - Token bucket refill is rounded to whole microseconds per token.
